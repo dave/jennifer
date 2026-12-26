@@ -49,3 +49,36 @@ func TestValidAlias(t *testing.T) {
 		}
 	}
 }
+
+func TestImportGroup(t *testing.T) {
+	f := NewFile("test")
+	f.Anon("testing", "example.com/foo", "fmt")
+	if got := f.GoString(); got != `package test
+
+import (
+	_ "example.com/foo"
+	_ "fmt"
+	_ "testing"
+)
+` {
+		t.Errorf("unexpected default imports:\n%s", got)
+	}
+	f.ImportGroup = func(path string) int {
+		if path == "example.com/foo" {
+			return 1
+		}
+		return 0
+	}
+	want := `package test
+
+import (
+	_ "fmt"
+	_ "testing"
+
+	_ "example.com/foo"
+)
+`
+	if got := f.GoString(); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}

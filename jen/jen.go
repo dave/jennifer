@@ -136,7 +136,22 @@ func (f *File) renderImports(source io.Writer) error {
 			paths = append(paths, path)
 		}
 		sort.Strings(paths)
-		for _, path := range paths {
+		var groups map[string]int
+		if f.ImportGroup != nil {
+			groups = make(map[string]int, len(paths))
+			for _, path := range paths {
+				groups[path] = f.ImportGroup(path)
+			}
+			sort.SliceStable(paths, func(i, j int) bool {
+				return groups[paths[i]] < groups[paths[j]]
+			})
+		}
+		for i, path := range paths {
+			if i > 0 && groups[path] != groups[paths[i-1]] {
+				if _, err := fmt.Fprintln(source); err != nil {
+					return err
+				}
+			}
 			def := filtered[path]
 			if def.alias && path != "C" {
 				// "C" package should be rendered without alias even when used as an anonymous import
