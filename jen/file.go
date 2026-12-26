@@ -67,6 +67,9 @@ type File struct {
 	PackagePrefix string
 	// CanonicalPath adds a canonical import path annotation to the package clause.
 	CanonicalPath string
+	// ImportGroup optionally assigns import paths to groups. Groups are ordered by
+	// increasing number and separated by a blank line, with paths sorted within each group.
+	ImportGroup func(path string) int
 }
 
 // importdef is used to differentiate packages where we know the package name from packages where the
