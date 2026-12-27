@@ -1,7 +1,9 @@
 package jen
 
 import (
+	"bytes"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -46,6 +48,47 @@ func TestValidAlias(t *testing.T) {
 		if f.isValidAlias(alias) != expected {
 			fmt.Printf("isValidAlias test failed %s should return %t but got %t\n", alias, expected, f.isValidAlias(alias))
 			t.Fail()
+		}
+	}
+}
+
+func TestPackagePrefixKeepsImportAliasesDistinct(t *testing.T) {
+	f := NewFile("generated")
+	f.PackagePrefix = "pkg"
+	f.ImportAlias("html/template", "item")
+	f.ImportAlias("text/template", "item")
+	f.Var().Id("htmlTemplate").Op("*").Qual("html/template", "Template")
+	f.Var().Id("textTemplate").Op("*").Qual("text/template", "Template")
+
+	var out bytes.Buffer
+	if err := f.Render(&out); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`pkg_item "html/template"`,
+		`pkg_item1 "text/template"`,
+		`var htmlTemplate *pkg_item.Template`,
+		`var textTemplate *pkg_item1.Template`,
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("rendered source missing %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestPackagePrefixPreservesDotImports(t *testing.T) {
+	f := NewFile("generated")
+	f.PackagePrefix = "pkg"
+	f.ImportAlias("text/template", ".")
+	f.Var().Id("textTemplate").Op("*").Qual("text/template", "Template")
+
+	var out bytes.Buffer
+	if err := f.Render(&out); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`import . "text/template"`, `var textTemplate *Template`} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("rendered source missing %q:\n%s", want, out.String())
 		}
 	}
 }

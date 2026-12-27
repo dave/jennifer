@@ -191,28 +191,21 @@ func (f *File) register(path string) string {
 		alias = true
 	}
 
-	// If the name is invalid or has been registered already, make it unique by appending a number
-	unique := name
-	i := 0
-	for !f.isValidAlias(unique) {
-		i++
-		unique = fmt.Sprintf("%s%d", name, i)
+	// Check uniqueness using the name that will appear in the import block.
+	for i := 0; ; i++ {
+		unique := name
+		if i > 0 {
+			unique = fmt.Sprintf("%s%d", name, i)
+			alias = true
+		}
+		if f.PackagePrefix != "" && alias && unique != "." {
+			unique = f.PackagePrefix + "_" + unique
+		}
+		if f.isValidAlias(unique) {
+			f.imports[path] = importdef{name: unique, alias: alias}
+			return unique
+		}
 	}
-
-	// If we've changed the name to make it unique, it should definitely be an alias
-	if unique != name {
-		alias = true
-	}
-
-	// Only add a prefix if the name is an alias
-	if f.PackagePrefix != "" && alias {
-		unique = f.PackagePrefix + "_" + unique
-	}
-
-	// Register the eventual name
-	f.imports[path] = importdef{name: unique, alias: alias}
-
-	return unique
 }
 
 // GoString renders the File for testing. Any error will cause a panic.
