@@ -465,6 +465,44 @@ var cases = []tc{
 		}`,
 	},
 	{
+		desc: `dict single value with line comment`,
+		code: Id("a").Values(Dict{
+			Id("b"): Lit("x").Comment("required"),
+		}),
+		expect: `a{
+			b: "x", // required
+		}`,
+	},
+	{
+		desc: `dict func with trailing line comments`,
+		code: Id("a").Values(DictFunc(func(d Dict) {
+			d[Id("c")] = Lit(2).Add(Comment("//second")).Null().Line()
+			d[Id("b")] = Lit(1).Commentf("item %d", 1)
+		})),
+		expect: `a{
+			b: 1, // item 1
+			c: 2, //second
+		}`,
+	},
+	{
+		desc: `dict nested value with line comment`,
+		code: Id("a").Values(Dict{
+			Id("b"): Id("c").Values(Dict{
+				Id("d"): Lit("a//b").Comment("inner").Clone(),
+			}).Comment("outer"),
+		}),
+		expect: `a{
+			b: c{
+				d: "a//b", // inner
+			}, // outer
+		}`,
+	},
+	{
+		desc:   `dict single value with block comment`,
+		code:   Id("a").Values(Dict{Id("b"): Lit("a//b").Comment("/* keep */")}),
+		expect: `a{b: "a//b" /* keep */}`,
+	},
+	{
 		desc: `map literal func single`,
 		code: Id("a").Values(DictFunc(func(d Dict) {
 			d[Id("b")] = Id("c")
