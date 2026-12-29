@@ -465,6 +465,77 @@ var cases = []tc{
 		}`,
 	},
 	{
+		desc: `dict single value with line comment`,
+		code: Id("a").Values(Dict{
+			Id("b"): Lit("x").Comment("required"),
+		}),
+		expect: `a{
+			b: "x", // required
+		}`,
+	},
+	{
+		desc: `dict func with trailing line comments`,
+		code: Id("a").Values(DictFunc(func(d Dict) {
+			d[Id("c")] = Lit(2).Add(Comment("//second")).Null().Line()
+			d[Id("b")] = Lit(1).Commentf("item %d", 1)
+		})),
+		expect: `a{
+			b: 1, // item 1
+			c: 2, //second
+		}`,
+	},
+	{
+		desc: `dict nested value with line comment`,
+		code: Id("a").Values(Dict{
+			Id("b"): Id("c").Values(Dict{
+				Id("d"): Lit("a//b").Comment("inner").Clone(),
+			}).Comment("outer"),
+		}),
+		expect: `a{
+			b: c{
+				d: "a//b", // inner
+			}, // outer
+		}`,
+	},
+	{
+		desc:   `dict single value with block comment`,
+		code:   Id("a").Values(Dict{Id("b"): Lit("a//b").Comment("/* keep */")}),
+		expect: `a{b: "a//b" /* keep */}`,
+	},
+	{
+		desc: `dict single value with explicit comma`,
+		code: Id("a").Values(Dict{
+			Id("b"): Lit(1).Op(",").Comment("required").Line(),
+		}),
+		expect: `a{
+			b: 1, // required
+		}`,
+	},
+	{
+		desc: `dict func with explicit commas`,
+		code: Id("a").Values(DictFunc(func(d Dict) {
+			d[Id("b")] = Lit(1).Op(",").Comment("first")
+			d[Id("c")] = Lit(2).Op(",").Comment("second")
+		})),
+		expect: `a{
+			b: 1, // first
+			c: 2, // second
+		}`,
+	},
+	{
+		desc: `dict line comments followed by wrapped layout`,
+		code: Id("a").Values(Dict{
+			Id("b"): Lit(1).Comment("first").Add(Line()),
+			Id("c"): Lit(2).Comment("second").Add(Empty()),
+			Id("d"): Lit(3).Comment("third").Clone().Add(Line()),
+		}),
+		expect: `a{
+			b: 1, // first
+			c: 2, // second
+			d: 3, // third
+		}`,
+	},
+	{
 		desc: `map literal func single`,
 		code: Id("a").Values(DictFunc(func(d Dict) {
 			d[Id("b")] = Id("c")

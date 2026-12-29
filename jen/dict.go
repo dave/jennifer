@@ -2,8 +2,11 @@ package jen
 
 import (
 	"bytes"
+	"go/scanner"
+	gotoken "go/token"
 	"io"
 	"sort"
+	"strings"
 )
 
 // Dict renders as key/value pairs. Use with Values for map or composite
@@ -19,51 +22,90 @@ func DictFunc(f func(Dict)) Dict {
 }
 
 func (d Dict) render(f *File, w io.Writer, s *Statement) error {
-	first := true
-	// must order keys to ensure repeatable source
-	type kv struct {
-		k Code
-		v Code
-	}
-	lookup := map[string]kv{}
+	// Render keys once and sort them for repeatable source.
+	var buf bytes.Buffer
+	lookup := map[string]Code{}
 	keys := []string{}
 	for k, v := range d {
 		if k.isNull(f) || v.isNull(f) {
 			continue
 		}
-		buf := &bytes.Buffer{}
-		if err := k.render(f, buf, nil); err != nil {
+		buf.Reset()
+		if err := k.render(f, &buf, nil); err != nil {
 			return err
 		}
-		keys = append(keys, buf.String())
-		lookup[buf.String()] = kv{k: k, v: v}
+		key := buf.String()
+		keys = append(keys, key)
+		lookup[key] = v
 	}
 	sort.Strings(keys)
-	for _, key := range keys {
-		k := lookup[key].k
-		v := lookup[key].v
-		if first && len(keys) > 1 {
+	for i, key := range keys {
+		buf.Reset()
+		if err := lookup[key].render(f, &buf, nil); err != nil {
+			return err
+		}
+		value := buf.Bytes()
+		comment, comma := trailingDictComment(value)
+		if i == 0 && (len(keys) > 1 || comment >= 0) {
 			if _, err := w.Write([]byte("\n")); err != nil {
 				return err
 			}
-			first = false
 		}
-		if err := k.render(f, w, nil); err != nil {
+		if _, err := w.Write([]byte(key + ":")); err != nil {
 			return err
 		}
-		if _, err := w.Write([]byte(":")); err != nil {
-			return err
-		}
-		if err := v.render(f, w, nil); err != nil {
-			return err
-		}
-		if len(keys) > 1 {
-			if _, err := w.Write([]byte(",\n")); err != nil {
+		if comment >= 0 && !comma {
+			prefix := bytes.TrimRight(value[:comment], " \t\r\n")
+			if _, err := w.Write(prefix); err != nil {
 				return err
 			}
+			if _, err := w.Write([]byte(",")); err != nil {
+				return err
+			}
+			value = value[len(prefix):]
+		}
+		if comment >= 0 {
+			if !bytes.HasSuffix(value, []byte("\n")) {
+				value = append(value, '\n')
+			}
+		} else if len(keys) > 1 {
+			value = append(value, ',', '\n')
+		}
+		if _, err := w.Write(value); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// Find the first trailing comment that would hide a comma or trigger semicolon
+// insertion, and whether the value already supplies the comma. Scan the rendered
+// value so Add and Clone wrappers are transparent and strings stay intact.
+func trailingDictComment(src []byte) (start int, comma bool) {
+	if !bytes.Contains(src, []byte("//")) && !bytes.Contains(src, []byte("/*")) {
+		return -1, false
+	}
+	file := gotoken.NewFileSet().AddFile("", -1, len(src))
+	var scan scanner.Scanner
+	scan.Init(file, src, nil, scanner.ScanComments)
+	start = -1
+	for {
+		pos, tok, lit := scan.Scan()
+		if tok == gotoken.SEMICOLON && lit == "\n" {
+			continue // Ignore semicolons inserted by the scanner.
+		}
+		switch tok {
+		case gotoken.EOF:
+			return start, comma
+		case gotoken.COMMENT:
+			if start < 0 && (strings.HasPrefix(lit, "//") || strings.Contains(lit, "\n")) {
+				start = file.Offset(pos)
+			}
+		default:
+			start = -1
+			comma = tok == gotoken.COMMA
+		}
+	}
 }
 
 func (d Dict) isNull(f *File) bool {
