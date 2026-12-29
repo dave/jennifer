@@ -2,6 +2,8 @@ package jen
 
 import (
 	"bytes"
+	"go/scanner"
+	gotoken "go/token"
 	"io"
 	"sort"
 	"strings"
@@ -20,110 +22,90 @@ func DictFunc(f func(Dict)) Dict {
 }
 
 func (d Dict) render(f *File, w io.Writer, s *Statement) error {
-	first := true
-	// must order keys to ensure repeatable source
-	type kv struct {
-		k Code
-		v Code
-	}
-	lookup := map[string]kv{}
+	// Render keys once and sort them for repeatable source.
+	var buf bytes.Buffer
+	lookup := map[string]Code{}
 	keys := []string{}
 	for k, v := range d {
 		if k.isNull(f) || v.isNull(f) {
 			continue
 		}
-		buf := &bytes.Buffer{}
-		if err := k.render(f, buf, nil); err != nil {
+		buf.Reset()
+		if err := k.render(f, &buf, nil); err != nil {
 			return err
 		}
-		keys = append(keys, buf.String())
-		lookup[buf.String()] = kv{k: k, v: v}
+		key := buf.String()
+		keys = append(keys, key)
+		lookup[key] = v
 	}
 	sort.Strings(keys)
-	for _, key := range keys {
-		k := lookup[key].k
-		v, trailing := splitDictComment(f, lookup[key].v)
-		if first && (len(keys) > 1 || trailing != nil) {
+	for i, key := range keys {
+		buf.Reset()
+		if err := lookup[key].render(f, &buf, nil); err != nil {
+			return err
+		}
+		value := buf.Bytes()
+		comment, comma := trailingDictComment(value)
+		if i == 0 && (len(keys) > 1 || comment >= 0) {
 			if _, err := w.Write([]byte("\n")); err != nil {
 				return err
 			}
-			first = false
 		}
-		if err := k.render(f, w, nil); err != nil {
+		if _, err := w.Write([]byte(key + ":")); err != nil {
 			return err
 		}
-		if _, err := w.Write([]byte(":")); err != nil {
-			return err
-		}
-		if err := v.render(f, w, nil); err != nil {
-			return err
-		}
-		if trailing != nil {
-			var suffix bytes.Buffer
-			suffix.WriteString(", ")
-			if err := trailing.render(f, &suffix, nil); err != nil {
+		if comment >= 0 && !comma {
+			prefix := bytes.TrimRight(value[:comment], " \t\r\n")
+			if _, err := w.Write(prefix); err != nil {
 				return err
 			}
-			if !bytes.HasSuffix(suffix.Bytes(), []byte("\n")) {
-				suffix.WriteByte('\n')
-			}
-			if _, err := w.Write(suffix.Bytes()); err != nil {
+			if _, err := w.Write([]byte(",")); err != nil {
 				return err
+			}
+			value = value[len(prefix):]
+		}
+		if comment >= 0 {
+			if !bytes.HasSuffix(value, []byte("\n")) {
+				value = append(value, '\n')
 			}
 		} else if len(keys) > 1 {
-			if _, err := w.Write([]byte(",\n")); err != nil {
-				return err
-			}
+			value = append(value, ',', '\n')
+		}
+		if _, err := w.Write(value); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// A line comment hides the comma, and a multiline comment can trigger
-// semicolon insertion. Keep these comments after the comma instead.
-func splitDictComment(f *File, v Code) (Code, Code) {
-	s, ok := v.(*Statement)
-	if !ok {
-		return v, nil
+// Find the first trailing comment that would hide a comma or trigger semicolon
+// insertion, and whether the value already supplies the comma. Scan the rendered
+// value so Add and Clone wrappers are transparent and strings stay intact.
+func trailingDictComment(src []byte) (start int, comma bool) {
+	if !bytes.Contains(src, []byte("//")) && !bytes.Contains(src, []byte("/*")) {
+		return -1, false
 	}
-	cut := -1
-	for i := len(*s) - 1; i >= 0; i-- {
-		item := (*s)[i]
-		if item == nil || item.isNull(f) {
-			continue
+	file := gotoken.NewFileSet().AddFile("", -1, len(src))
+	var scan scanner.Scanner
+	scan.Init(file, src, nil, scanner.ScanComments)
+	start = -1
+	for {
+		pos, tok, lit := scan.Scan()
+		if tok == gotoken.SEMICOLON && lit == "\n" {
+			continue // Ignore semicolons inserted by the scanner.
 		}
-		switch c := item.(type) {
-		case comment:
-			if !strings.HasPrefix(c.comment, "/*") || strings.Contains(c.comment, "\n") {
-				cut = i
+		switch tok {
+		case gotoken.EOF:
+			return start, comma
+		case gotoken.COMMENT:
+			if start < 0 && (strings.HasPrefix(lit, "//") || strings.Contains(lit, "\n")) {
+				start = file.Offset(pos)
 			}
-			continue
-		case token:
-			if c.typ == layoutToken || (c.typ == operatorToken && c.content == "") {
-				if cut >= 0 {
-					cut = i
-				}
-				continue
-			}
-		case *Statement:
-			// Add and Clone can wrap the last part of a value in another statement.
-			if value, trailing := splitDictComment(f, c); trailing != nil {
-				if value.isNull(f) {
-					cut = i
-					continue
-				}
-				prefix := append((*s)[:i:i], value)
-				suffix := append(Statement{trailing}, (*s)[i+1:]...)
-				return &prefix, &suffix
-			}
+		default:
+			start = -1
+			comma = tok == gotoken.COMMA
 		}
-		break
 	}
-	if cut >= 0 {
-		prefix, suffix := (*s)[:cut], (*s)[cut:]
-		return &prefix, &suffix
-	}
-	return v, nil
 }
 
 func (d Dict) isNull(f *File) bool {
